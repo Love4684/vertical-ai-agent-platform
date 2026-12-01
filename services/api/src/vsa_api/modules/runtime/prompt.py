@@ -9,6 +9,7 @@ delimiters after neutralizing any delimiter markers the user tried to inject.
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
@@ -20,6 +21,7 @@ _SYSTEM_TEMPLATE = "system.jinja"
 _USER_INPUT_OPEN = "<user_input>"
 _USER_INPUT_CLOSE = "</user_input>"
 _DELIMITER_RE = re.compile(r"</?\s*user_input\s*>", re.IGNORECASE)
+MAX_HISTORY_TURNS = 20
 
 # Autoescape stays off: this renders prompt text, not HTML. User content is
 # defended by escaping delimiter markers, not by HTML escaping.
@@ -40,6 +42,11 @@ def escape_user_input(text: str) -> str:
     return _DELIMITER_RE.sub("[filtered]", text)
 
 
+def wrap_user_input(text: str) -> str:
+    """Escape delimiter markers in ``text`` and wrap it as untrusted user data."""
+    return f"{_USER_INPUT_OPEN}\n{escape_user_input(text)}\n{_USER_INPUT_CLOSE}"
+
+
 def compose_messages(
     *,
     agent_name: str,
@@ -47,16 +54,25 @@ def compose_messages(
     instructions: str,
     user_input: str,
     kb_context: str = "",
+    history: Sequence[tuple[str, str]] = (),
 ) -> list[ChatMessage]:
+    """Compose system prompt, rolling history, then the current user input.
+
+    ``history`` is oldest-first ``(role, content)`` pairs (FREEZE: last 20 turns).
+    Prior user turns are re-wrapped in ``<user_input>`` too: they are just as
+    untrusted as the current one. Only user/assistant turns are replayed.
+    """
     system = render_system(
         agent_name=agent_name,
         organization_name=organization_name,
         instructions=instructions,
         kb_context=kb_context,
     )
-    safe_user_input = escape_user_input(user_input)
-    user = f"{_USER_INPUT_OPEN}\n{safe_user_input}\n{_USER_INPUT_CLOSE}"
-    return [
-        {"role": "system", "content": system},
-        {"role": "user", "content": user},
-    ]
+    messages: list[ChatMessage] = [{"role": "system", "content": system}]
+    for role, content in history[-MAX_HISTORY_TURNS:]:
+        if role == "user":
+            messages.append({"role": "user", "content": wrap_user_input(content)})
+        elif role == "assistant" and content:
+            messages.append({"role": "assistant", "content": content})
+    messages.append({"role": "user", "content": wrap_user_input(user_input)})
+    return messages

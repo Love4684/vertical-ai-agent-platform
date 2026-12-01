@@ -9,10 +9,17 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 
+import httpx
 import litellm
 
 from vsa_api.config import get_settings
 from vsa_api.modules.runtime.ports import ChatMessage
+from vsa_api.platform.tls import system_ssl_context
+
+# Verify provider TLS against the OS trust store (still fully verified). LiteLLM's
+# own ``ssl_verify`` setting is not honored on the OpenAI path, so hand it the
+# HTTP client to use instead.
+litellm.aclient_session = httpx.AsyncClient(verify=system_ssl_context())
 
 
 class LLMError(Exception):
@@ -25,6 +32,7 @@ async def stream_chat(
     model: str | None = None,
     timeout_s: float | None = None,
     max_tokens: int | None = None,
+    temperature: float | None = None,
 ) -> AsyncIterator[str]:
     """Yield assistant token deltas for ``messages`` from the configured model."""
     settings = get_settings()
@@ -42,6 +50,7 @@ async def stream_chat(
             stream=True,
             timeout=timeout_s if timeout_s is not None else settings.llm_chat_timeout_s,
             max_tokens=effective_max_tokens,
+            **({"temperature": temperature} if temperature is not None else {}),
         )
     except Exception as exc:
         raise LLMError(str(exc)) from exc

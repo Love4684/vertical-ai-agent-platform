@@ -97,7 +97,7 @@ async def test_missing_idempotency_key_is_rejected(agent, rsa_key):
 
 async def test_in_flight_duplicate_returns_409(agent, rsa_key, fake_redis):
     org_id, agent_ulid = agent
-    await fake_redis.set(f"t:{org_id}:idem:k2", "__processing__")
+    await fake_redis.set(f"t:{org_id}:idem:sessions.create:k2", "__processing__")
     headers = {
         "Authorization": f"Bearer {_token(rsa_key, 'acme-idem')}",
         "Idempotency-Key": "k2",

@@ -28,4 +28,5 @@ class ChatStreamer(Protocol):
         model: str | None = None,
         timeout_s: float | None = None,
         max_tokens: int | None = None,
+        temperature: float | None = None,
     ) -> AsyncIterator[str]: ...

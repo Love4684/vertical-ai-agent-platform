@@ -28,6 +28,7 @@ def test_valid_signature_passes():
         svix_timestamp="1700000000",
         svix_signature=header,
         secret="whsec_" + _SECRET_B64,
+        now=1700000000,
     )
 
 
@@ -40,6 +41,7 @@ def test_tampered_payload_fails():
             svix_timestamp="1700000000",
             svix_signature=header,
             secret="whsec_" + _SECRET_B64,
+            now=1700000000,
         )
 
 
@@ -67,3 +69,42 @@ def test_webhook_bad_signature_returns_401():
         headers={"svix-id": "x", "svix-timestamp": "1", "svix-signature": "v1,bad"},
     )
     assert response.status_code == 401
+
+
+def test_stale_timestamp_is_rejected_even_with_valid_signature():
+    payload = b'{"type":"user.created"}'
+    header = _sign("msg_1", "1700000000", payload)
+    with pytest.raises(WebhookVerificationError):
+        verify_webhook_signature(
+            payload=payload,
+            svix_id="msg_1",
+            svix_timestamp="1700000000",
+            svix_signature=header,
+            secret="whsec_" + _SECRET_B64,
+            now=1700000000 + 301,
+        )
+
+
+def test_future_timestamp_is_rejected():
+    payload = b"{}"
+    header = _sign("msg_1", "1700000400", payload)
+    with pytest.raises(WebhookVerificationError):
+        verify_webhook_signature(
+            payload=payload,
+            svix_id="msg_1",
+            svix_timestamp="1700000400",
+            svix_signature=header,
+            secret="whsec_" + _SECRET_B64,
+            now=1700000000,
+        )
+
+
+def test_non_numeric_timestamp_is_rejected():
+    with pytest.raises(WebhookVerificationError):
+        verify_webhook_signature(
+            payload=b"{}",
+            svix_id="msg_1",
+            svix_timestamp="yesterday",
+            svix_signature="v1,abc",
+            secret="whsec_" + _SECRET_B64,
+        )

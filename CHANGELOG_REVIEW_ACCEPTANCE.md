@@ -257,3 +257,19 @@ The following planning documents are **frozen** (no edits). This changelog + FRE
 | [FOUNDER_NOTES.md](FOUNDER_NOTES.md) | Immutable |
 
 **Nothing else is being rewritten.** All acceptance decisions live in [ARCHITECTURE_FREEZE_V1.md](ARCHITECTURE_FREEZE_V1.md) and [SPRINT1_FINAL_SCOPE.md](SPRINT1_FINAL_SCOPE.md).
+
+
+---
+
+## Section 15 — As-Built Verification Addendum (2026-11-28)
+
+| # | Change | Decision | Reason | Affected docs |
+|---|---|---|---|---|
+| 15.1 | Record the verified Sprint 1 deliverable status: D1–D9 done locally; D10–D13 and Playwright not started | **A** (fact record) | Sprint 1 closure claims must match the repository and the executed tests | FREEZE §15.1 |
+| 15.2 | Record the as-built deviations from FREEZE §5–§11, with proposed dispositions | **A** (fact record); dispositions **pending approval** | The frozen text describes intent; the implementation differs in 10 places | FREEZE §15.2 |
+| 15.3 | Record defects F1–F7, including the P0 audit partition rollover due before 2026-12-01 and the P1 slug-based tenant resolution | **A** (fact record) | Found during architecture verification; F1 was reproduced in a rolled-back transaction | FREEZE §15.3 |
+| 15.4 | Flag the conflict between the frozen launch vertical (Clinic/Dental) and the founder brief (startups/SMBs), and recommend a non-regulated SMB front-desk/support wedge | **Pending founder decision** | The strategy cannot target both. Regulated healthcare adds BAA and PHI scope before first revenue | FREEZE §15.4, ADR-003 |
+| 15.5 | Propose a revised sprint plan, Sprints 1.5 → 7 | **Pending approval** | The BACKLOG ordering predates the Sprint 1 learnings and the brief | FREEZE §15.5, BACKLOG.md (not edited) |
+| 15.6 | Propose ADR-049 to ADR-058 | **Pending approval** | Decisions surfaced by the verification | FREEZE §15.6 |
+
+Sections 1–14 of the FREEZE were not edited. Per FREEZE §14, the V2 re-publication happens at Sprint 2 planning.

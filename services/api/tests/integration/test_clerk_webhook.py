@@ -12,6 +12,7 @@ import hashlib
 import hmac
 import json
 import os
+import time
 
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
@@ -25,7 +26,8 @@ _SECRET = os.environ.get(
 )
 
 
-def _headers(body: bytes, svix_id: str = "msg_1", ts: str = "1700000000") -> dict[str, str]:
+def _headers(body: bytes, svix_id: str = "msg_1", ts: str | None = None) -> dict[str, str]:
+    ts = ts or str(int(time.time()))
     key = _SECRET.split("_", 1)[1]
     signed = f"{svix_id}.{ts}.".encode() + body
     digest = hmac.new(base64.b64decode(key), signed, hashlib.sha256).digest()

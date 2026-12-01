@@ -13,15 +13,18 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import time
 from typing import Any
 
-from sqlalchemy import func, select, text
+from sqlalchemy import case, func, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from vsa_api.modules.iam.models import Membership, Org, User
 from vsa_api.modules.iam.schemas import MembershipOut, MeResponse, OrgOut, UserOut
 from vsa_api.platform.ids import IdType, from_uuid
+
+WEBHOOK_TOLERANCE_SECONDS = 5 * 60
 
 
 class WebhookVerificationError(Exception):
@@ -35,10 +38,23 @@ def verify_webhook_signature(
     svix_timestamp: str | None,
     svix_signature: str | None,
     secret: str,
+    now: float | None = None,
+    tolerance_s: int = WEBHOOK_TOLERANCE_SECONDS,
 ) -> None:
-    """Verify a Svix HMAC signature over the raw body. Raises on failure."""
+    """Verify a Svix HMAC signature over the raw body. Raises on failure.
+
+    Also rejects timestamps outside ``tolerance_s`` of now (Svix's 5-minute
+    window), so a captured, validly-signed delivery cannot be replayed later.
+    """
     if not (svix_id and svix_timestamp and svix_signature and secret):
         raise WebhookVerificationError("Missing signature material.")
+    try:
+        sent_at = int(svix_timestamp)
+    except ValueError as exc:
+        raise WebhookVerificationError("Malformed timestamp.") from exc
+    current = time.time() if now is None else now
+    if abs(current - sent_at) > tolerance_s:
+        raise WebhookVerificationError("Timestamp outside tolerance.")
 
     key = secret.split("_", 1)[1] if secret.startswith("whsec_") else secret
     secret_bytes = base64.b64decode(key)
@@ -61,9 +77,15 @@ async def _upsert_user(
     session: AsyncSession, *, clerk_user_id: str, email: str, name: str | None
 ) -> User:
     stmt = pg_insert(User).values(clerk_user_id=clerk_user_id, email=email, name=name)
+    # The lazy-upsert backstop only has JWT claims (often no email/name); never let
+    # an empty value overwrite what the Clerk webhook already stored.
     stmt = stmt.on_conflict_do_update(
         index_elements=["clerk_user_id"],
-        set_={"email": stmt.excluded.email, "name": stmt.excluded.name, "updated_at": func.now()},
+        set_={
+            "email": func.coalesce(func.nullif(stmt.excluded.email, ""), User.email),
+            "name": func.coalesce(stmt.excluded.name, User.name),
+            "updated_at": func.now(),
+        },
     )
     await session.execute(stmt)
     return (
@@ -73,9 +95,16 @@ async def _upsert_user(
 
 async def _upsert_org(session: AsyncSession, *, slug: str, name: str) -> Org:
     stmt = pg_insert(Org).values(slug=slug, name=name)
+    # A name equal to the slug is only the backstop's placeholder; never let it
+    # overwrite a real name (from the webhook or Clerk's API).
     stmt = stmt.on_conflict_do_update(
         index_elements=["slug"],
-        set_={"name": stmt.excluded.name, "updated_at": func.now()},
+        set_={
+            "name": case(
+                (stmt.excluded.name == stmt.excluded.slug, Org.name), else_=stmt.excluded.name
+            ),
+            "updated_at": func.now(),
+        },
     )
     await session.execute(stmt)
     return (await session.execute(select(Org).where(Org.slug == slug))).scalar_one()
@@ -142,15 +171,28 @@ async def lazy_upsert_principal(
     org_slug: str | None,
     org_name: str | None,
     org_role: str | None,
+    name: str | None = None,
 ) -> tuple[User, Org | None]:
     """Materialize the user (and current org membership) on first authenticated call."""
-    user = await _upsert_user(session, clerk_user_id=clerk_user_id, email=email, name=None)
+    user = await _upsert_user(session, clerk_user_id=clerk_user_id, email=email, name=name)
     org: Org | None = None
     if org_slug:
         org = await _upsert_org(session, slug=org_slug, name=org_name or org_slug)
         role = "owner" if org_role and "admin" in org_role else "member"
         await _upsert_membership(session, org_id=org.id, user_id=user.id, role=role)
     return user, org
+
+
+async def missing_profile(
+    session: AsyncSession, *, clerk_user_id: str, org_slug: str | None
+) -> tuple[bool, bool]:
+    """``(needs_email, needs_org_name)`` for what the backstop has not stored yet."""
+    email = await session.scalar(select(User.email).where(User.clerk_user_id == clerk_user_id))
+    needs_org_name = False
+    if org_slug:
+        name = await session.scalar(select(Org.name).where(Org.slug == org_slug))
+        needs_org_name = name is None or name == org_slug
+    return not email, needs_org_name
 
 
 async def load_me(session: AsyncSession, *, clerk_user_id: str) -> MeResponse:

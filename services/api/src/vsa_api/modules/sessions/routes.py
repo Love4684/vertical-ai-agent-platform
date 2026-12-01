@@ -6,18 +6,23 @@ All endpoints require authentication and operate under the caller's org scope
 
 from __future__ import annotations
 
+import asyncio
+import time
 import uuid
 from collections.abc import AsyncIterator
 from typing import Annotated
 
+import anyio
+import structlog
 from fastapi import APIRouter, Depends, Header, Request
 from fastapi.responses import StreamingResponse
-from sqlalchemy import text
+from sqlalchemy import select, text
 
 from vsa_api.config import get_settings
 from vsa_api.modules.agents.models import Agent, AgentVersion
+from vsa_api.modules.agents.service import version_temperature
 from vsa_api.modules.runtime.llm import LLMError, stream_chat
-from vsa_api.modules.runtime.prompt import compose_messages
+from vsa_api.modules.runtime.prompt import MAX_HISTORY_TURNS, compose_messages
 from vsa_api.modules.sessions import service
 from vsa_api.modules.sessions.models import Session
 from vsa_api.modules.sessions.schemas import (
@@ -31,11 +36,14 @@ from vsa_api.platform.auth.deps import require_org_id
 from vsa_api.platform.cache.redis import get_cache_redis
 from vsa_api.platform.concurrency import AgentConcurrencyLimiter, ConcurrencyLimitError
 from vsa_api.platform.db.session import TenantScopedSession
-from vsa_api.platform.errors import DomainError, TooManyRequestsError
+from vsa_api.platform.errors import DomainError, NotFoundError, TooManyRequestsError
 from vsa_api.platform.idempotency import run_idempotent
 from vsa_api.platform.ids import IdType, from_uuid, to_uuid
+from vsa_api.platform.ratelimit import enforce_rate_limit
 
-router = APIRouter(prefix="/v1/sessions", tags=["sessions"])
+router = APIRouter(
+    prefix="/v1/sessions", tags=["sessions"], dependencies=[Depends(enforce_rate_limit)]
+)
 
 
 def _to_out(session_row: Session) -> SessionOut:
@@ -44,6 +52,7 @@ def _to_out(session_row: Session) -> SessionOut:
         agent_id=from_uuid(IdType.AGENT, session_row.agent_id),
         agent_version_id=from_uuid(IdType.AGENT_VERSION, session_row.agent_version_id),
         channel=session_row.channel,
+        created_at=session_row.created_at,
     )
 
 
@@ -59,13 +68,14 @@ async def create_session(
     async def produce() -> dict:
         async with TenantScopedSession(str(org_id)) as db:
             row = await service.create_session(db, org_id=org_id, agent_id=to_uuid(body.agent_id))
-            return _to_out(row).model_dump()
+            return _to_out(row).model_dump(mode="json")
 
     result, _replayed = await run_idempotent(
         get_cache_redis(),
         org_id=str(org_id),
         idempotency_key=idempotency_key,
         produce=produce,
+        scope="sessions.create",
     )
     return SessionOut(**result)
 
@@ -102,6 +112,7 @@ async def list_turns(
                 idx=turn.idx,
                 role=turn.role,
                 content=turn.content,
+                end_reason=turn.end_reason,
             )
             for turn in turns
         ]
@@ -117,29 +128,23 @@ async def stream_message(
     settings = get_settings()
     sid = to_uuid(session_id)
 
-    # Load context and persist the user turn immediately (RLS-scoped).
+    # Read context (RLS-scoped). Nothing is persisted until the slot is secured.
     async with TenantScopedSession(str(org_id)) as db:
         session_row = await service.get_session(db, session_id=sid)
         version = await db.get(AgentVersion, session_row.agent_version_id)
         agent = await db.get(Agent, session_row.agent_id)
         org_name = await db.scalar(text("SELECT name FROM org WHERE id = :id"), {"id": org_id})
+        prior = await service.recent_turns(db, session_id=sid, limit=MAX_HISTORY_TURNS)
         user_idx = await service.next_turn_index(db, session_id=sid)
-        await service.append_turn(
-            db,
-            org_id=org_id,
-            session_id=sid,
-            idx=user_idx,
-            role="user",
-            content=body.content,
-        )
         agent_id = session_row.agent_id
-
-    messages = compose_messages(
-        agent_name=agent.name,
-        organization_name=org_name or "",
-        instructions=version.system_prompt,
-        user_input=body.content,
-    )
+        temperature = version_temperature(version)
+        messages = compose_messages(
+            agent_name=agent.name,
+            organization_name=org_name or "",
+            instructions=version.system_prompt,
+            user_input=body.content,
+            history=[(turn.role, turn.content) for turn in prior],
+        )
 
     # Reserve a per-agent concurrency slot before streaming so we can return 429.
     limiter = AgentConcurrencyLimiter(
@@ -151,11 +156,26 @@ async def stream_message(
     except ConcurrencyLimitError as exc:
         raise TooManyRequestsError("Agent is at capacity; retry shortly.") from exc
 
+    try:
+        async with TenantScopedSession(str(org_id)) as db:
+            await service.append_turn(
+                db,
+                org_id=org_id,
+                session_id=sid,
+                idx=user_idx,
+                role="user",
+                content=body.content,
+            )
+    except BaseException:
+        await slot.__aexit__(None, None, None)
+        raise
+
     async def event_stream() -> AsyncIterator[str]:
         collected: list[str] = []
         end_reason: str | None = None
+        started = time.monotonic()
         try:
-            stream = stream_chat(messages)
+            stream = stream_chat(messages, temperature=temperature)
             try:
                 async for delta in stream:
                     if await request.is_disconnected():
@@ -169,21 +189,55 @@ async def stream_message(
             finally:
                 await stream.aclose()
             yield sse_event("done", end_reason=end_reason or "stop")
+        except (asyncio.CancelledError, GeneratorExit):
+            # The server tore the response down because the client went away.
+            end_reason = "client_cancel"
+            raise
         finally:
-            await slot.__aexit__(None, None, None)
-            # Persist the assistant turn on every exit path (done, error, cancel)
-            # with a truthful streamed-token count (ADR-046).
-            async with TenantScopedSession(str(org_id)) as db:
-                await service.append_turn(
-                    db,
-                    org_id=org_id,
-                    session_id=sid,
-                    idx=user_idx + 1,
-                    role="assistant",
-                    content="".join(collected),
-                    tokens_out=len(collected),
-                    model=settings.llm_default_model,
-                    end_reason=end_reason,
-                )
+            # Shielded: a disconnect cancels this task's scope, but the slot must be
+            # released and the (partial) assistant turn persisted on EVERY exit path
+            # (done, error, cancel) with a truthful streamed-token count (ADR-046).
+            with anyio.CancelScope(shield=True):
+                await slot.__aexit__(None, None, None)
+                try:
+                    async with TenantScopedSession(str(org_id)) as db:
+                        await service.append_turn(
+                            db,
+                            org_id=org_id,
+                            session_id=sid,
+                            idx=user_idx + 1,
+                            role="assistant",
+                            content="".join(collected),
+                            tokens_out=len(collected),
+                            model=settings.llm_default_model,
+                            end_reason=end_reason,
+                            latency_ms=int((time.monotonic() - started) * 1000),
+                        )
+                except Exception:
+                    structlog.get_logger().exception("assistant_turn_persist_failed")
 
-    return StreamingResponse(event_stream(), media_type="text/event-stream")
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+agent_sessions_router = APIRouter(
+    prefix="/v1/agents", tags=["sessions"], dependencies=[Depends(enforce_rate_limit)]
+)
+
+
+@agent_sessions_router.get("/{agent_id}/sessions", response_model=list[SessionOut])
+async def list_agent_sessions(
+    agent_id: str,
+    org_id: Annotated[uuid.UUID, Depends(require_org_id)],
+) -> list[SessionOut]:
+    target = to_uuid(agent_id)
+    async with TenantScopedSession(str(org_id)) as db:
+        exists = await db.scalar(
+            select(Agent.id).where(Agent.id == target, Agent.deleted_at.is_(None))
+        )
+        if exists is None:
+            raise NotFoundError("Agent not found.")
+        return [_to_out(row) for row in await service.list_sessions(db, agent_id=target)]
