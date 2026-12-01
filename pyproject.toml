@@ -19,3 +19,19 @@ python_version = "3.12"
 strict = true
 warn_unused_ignores = true
 warn_redundant_casts = true
+# Map files to modules from explicit roots: services/api/src -> vsa_api.*, and
+# services/api -> tests.* / migrations.*. Without this the two test conftest.py
+# files (tests/ and tests/integration/, no __init__.py by pytest convention) both
+# resolve to the module name "conftest" and mypy refuses to run.
+mypy_path = "services/api/src,services/api"
+explicit_package_bases = true
+
+# Tests: pytest test functions and fixtures are not required to be annotated
+# (fixture injection is by name), but their bodies are still fully type-checked.
+# Application code (vsa_api.*) and migrations stay under full --strict.
+[[tool.mypy.overrides]]
+module = ["tests.*"]
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
+disallow_untyped_calls = false
+check_untyped_defs = true

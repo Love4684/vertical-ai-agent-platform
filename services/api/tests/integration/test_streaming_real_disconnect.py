@@ -37,7 +37,8 @@ _TESTS_DIR = Path(__file__).resolve().parents[1]
 def _free_port() -> int:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
+        port: int = sock.getsockname()[1]
+        return port
 
 
 async def _redis_or_skip():

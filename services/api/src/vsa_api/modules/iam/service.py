@@ -14,6 +14,7 @@ import base64
 import hashlib
 import hmac
 import time
+import uuid
 from typing import Any
 
 from sqlalchemy import case, func, select, text
@@ -110,7 +111,9 @@ async def _upsert_org(session: AsyncSession, *, slug: str, name: str) -> Org:
     return (await session.execute(select(Org).where(Org.slug == slug))).scalar_one()
 
 
-async def _upsert_membership(session: AsyncSession, *, org_id, user_id, role: str) -> None:
+async def _upsert_membership(
+    session: AsyncSession, *, org_id: uuid.UUID, user_id: uuid.UUID, role: str
+) -> None:
     await _set_org_scope(session, str(org_id))
     stmt = pg_insert(Membership).values(org_id=org_id, user_id=user_id, role=role)
     stmt = stmt.on_conflict_do_update(
@@ -122,7 +125,8 @@ async def _upsert_membership(session: AsyncSession, *, org_id, user_id, role: st
 
 def _clerk_email(data: dict[str, Any]) -> str:
     emails = data.get("email_addresses") or []
-    return emails[0].get("email_address", "") if emails else data.get("email", "")
+    value = emails[0].get("email_address", "") if emails else data.get("email", "")
+    return value if isinstance(value, str) else ""
 
 
 def _clerk_name(data: dict[str, Any]) -> str | None:

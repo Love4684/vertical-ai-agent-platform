@@ -47,6 +47,20 @@ make dev-console            # (separate terminal) Next.js on :3000
 
 Without Make, run the underlying commands directly (`docker compose up -d`, `uv run uvicorn ...`, `pnpm dev`). See the [Makefile](Makefile) for the full target list (`make help`).
 
+### Testing
+
+```bash
+# Backend: integration tests need a migrated, dedicated test database (never the dev DB).
+cd services/api
+VSA_DB_URL=<your db url, ending in /vsa_test> uv run alembic upgrade head
+VSA_DB_URL=<same> LITELLM_LOCAL_MODEL_COST_MAP=True uv run pytest -q
+cd ../..
+uv run mypy services        # strict; tests may omit annotations but bodies are checked
+uv run lint-imports         # module-boundary contracts
+```
+
+`audit_log` is partitioned by month. Migration `0003` and the API (at startup and daily) keep the current month plus 3 ahead provisioned; see `vsa_api/platform/db/partitions.py`.
+
 The Sprint 1 goal: sign up → organization → Demo Agent → Test Chat → streamed `gpt-4o-mini` response → history. Scope is frozen in [ARCHITECTURE_FREEZE_V1.md](ARCHITECTURE_FREEZE_V1.md) and [SPRINT1_FINAL_SCOPE.md](SPRINT1_FINAL_SCOPE.md).
 
 ---

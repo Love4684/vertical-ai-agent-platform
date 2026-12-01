@@ -38,7 +38,7 @@ def _headers(body: bytes, svix_id: str = "msg_1", ts: str | None = None) -> dict
     }
 
 
-def _event(event_type: str, data: dict) -> bytes:
+def _event(event_type: str, data: dict[str, object]) -> bytes:
     return json.dumps({"type": event_type, "data": data}).encode()
 
 
@@ -46,7 +46,7 @@ async def _post(client: AsyncClient, body: bytes, headers: dict[str, str]):
     return await client.post("/v1/webhooks/clerk", content=body, headers=headers)
 
 
-async def _scalar(sql: str, params: dict | None = None):
+async def _scalar(sql: str, params: dict[str, object] | None = None):
     async with get_sessionmaker()() as session:
         return await session.scalar(text(sql), params or {})
 

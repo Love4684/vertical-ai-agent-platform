@@ -53,9 +53,11 @@ async def _clerk_get(path: str) -> dict[str, Any] | None:
             )
         if response.status_code != 200:
             return None
-        return response.json()
+        data = response.json()
     except (httpx.HTTPError, ValueError):
         return None
+    # Only a JSON object is a usable Clerk resource; anything else is a failure.
+    return data if isinstance(data, dict) else None
 
 
 async def fetch_user_profile(clerk_user_id: str) -> tuple[str, str | None] | None:

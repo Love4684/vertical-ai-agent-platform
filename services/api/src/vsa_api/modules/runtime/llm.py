@@ -7,7 +7,7 @@ response-token ceiling, and surfaces provider failures as ``LLMError``.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 
 import httpx
 import litellm
@@ -33,7 +33,7 @@ async def stream_chat(
     timeout_s: float | None = None,
     max_tokens: int | None = None,
     temperature: float | None = None,
-) -> AsyncIterator[str]:
+) -> AsyncGenerator[str, None]:
     """Yield assistant token deltas for ``messages`` from the configured model."""
     settings = get_settings()
 

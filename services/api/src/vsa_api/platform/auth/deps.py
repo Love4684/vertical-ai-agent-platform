@@ -78,7 +78,9 @@ async def require_org_id(
     if not slug:
         raise ForbiddenError("No active organization in the session token.")
     async with get_sessionmaker()() as session:
-        org_id = await session.scalar(text("SELECT id FROM org WHERE slug = :slug"), {"slug": slug})
+        org_id: uuid.UUID | None = await session.scalar(
+            text("SELECT id FROM org WHERE slug = :slug"), {"slug": slug}
+        )
     if org_id is None:
         raise ForbiddenError("Organization is not provisioned yet; call /v1/me first.")
     return org_id

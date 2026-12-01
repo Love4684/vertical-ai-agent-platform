@@ -10,7 +10,7 @@ import asyncio
 import time
 import uuid
 from collections.abc import AsyncIterator
-from typing import Annotated
+from typing import Annotated, Any
 
 import anyio
 import structlog
@@ -65,7 +65,7 @@ async def create_session(
     if not idempotency_key:
         raise DomainError("Idempotency-Key header is required.")
 
-    async def produce() -> dict:
+    async def produce() -> dict[str, Any]:
         async with TenantScopedSession(str(org_id)) as db:
             row = await service.create_session(db, org_id=org_id, agent_id=to_uuid(body.agent_id))
             return _to_out(row).model_dump(mode="json")
@@ -133,6 +133,11 @@ async def stream_message(
         session_row = await service.get_session(db, session_id=sid)
         version = await db.get(AgentVersion, session_row.agent_version_id)
         agent = await db.get(Agent, session_row.agent_id)
+        # A deleted agent must stop answering, including in sessions opened before
+        # the delete (create_session already refuses deleted agents). The None
+        # checks also cover a row hidden by RLS; FKs make it unreachable otherwise.
+        if agent is None or agent.deleted_at is not None or version is None:
+            raise NotFoundError("Agent not found.")
         org_name = await db.scalar(text("SELECT name FROM org WHERE id = :id"), {"id": org_id})
         prior = await service.recent_turns(db, session_id=sid, limit=MAX_HISTORY_TURNS)
         user_idx = await service.next_turn_index(db, session_id=sid)

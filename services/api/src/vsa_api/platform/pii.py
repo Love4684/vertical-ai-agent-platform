@@ -7,6 +7,7 @@ it can sanitize both structlog event dicts and nested Sentry breadcrumbs.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from typing import Any
 
 REDACTED = "[REDACTED]"
@@ -23,6 +24,11 @@ def scrub_text(value: str) -> str:
     value = _CREDIT_CARD.sub(REDACTED, value)
     value = _PHONE.sub(REDACTED, value)
     return value
+
+
+def scrub_mapping(value: Mapping[str, Any]) -> dict[str, Any]:
+    """``scrub`` for a str-keyed mapping, with a precise return type."""
+    return {key: scrub(item) for key, item in value.items()}
 
 
 def scrub(value: Any) -> Any:

@@ -13,6 +13,7 @@ import types
 import uuid
 
 import jwt
+import litellm
 import pytest
 import pytest_asyncio
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -20,7 +21,6 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
 from vsa_api.main import app
 from vsa_api.modules.agents.models import Agent, AgentVersion
-from vsa_api.modules.runtime import llm
 from vsa_api.modules.sessions.models import Session
 from vsa_api.platform.auth import clerk
 from vsa_api.platform.db.session import TenantScopedSession
@@ -67,7 +67,7 @@ def _stubs(monkeypatch, rsa_key):
     async def fake_acompletion(**_kwargs):
         return _FakeStream(["Hello", " ", "there"])
 
-    monkeypatch.setattr(llm.litellm, "acompletion", fake_acompletion)
+    monkeypatch.setattr(litellm, "acompletion", fake_acompletion)
 
 
 def _token(rsa_key) -> str:
@@ -155,3 +155,41 @@ def _ulid(value: uuid.UUID) -> str:
     from vsa_api.platform.ids import IdType, from_uuid
 
     return from_uuid(IdType.SESSION, value)
+
+
+async def test_deleted_agent_stops_answering_in_existing_session(session_id, rsa_key, monkeypatch):
+    """A soft-deleted agent must not keep answering through a session opened earlier."""
+    org_id, sid = session_id
+    async with TenantScopedSession(str(org_id)) as db:
+        await db.execute(
+            text(
+                "UPDATE agent SET deleted_at = now() WHERE id = (SELECT agent_id FROM session "
+                "WHERE id = :sid)"
+            ),
+            {"sid": sid},
+        )
+
+    called = False
+
+    async def fake_acompletion(**_kwargs):
+        nonlocal called
+        called = True
+        return _FakeStream(["should", "not", "stream"])
+
+    monkeypatch.setattr(litellm, "acompletion", fake_acompletion)
+    headers = {"Authorization": f"Bearer {_token(rsa_key)}"}
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.post(
+            f"/v1/sessions/{_ulid(sid)}/messages/stream",
+            json={"content": "still there?"},
+            headers=headers,
+        )
+
+    assert resp.status_code == 404
+    assert resp.json()["detail"] == "Agent not found."
+    assert called is False
+    async with TenantScopedSession(str(org_id)) as db:
+        turns = await db.scalar(
+            text("SELECT count(*) FROM turn WHERE session_id = :sid"), {"sid": sid}
+        )
+    assert turns == 0

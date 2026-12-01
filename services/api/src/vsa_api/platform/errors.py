@@ -69,7 +69,10 @@ def _problem(
     return JSONResponse(status_code=status_code, content=body, media_type=PROBLEM_MEDIA_TYPE)
 
 
-async def _domain_error_handler(request: Request, exc: DomainError) -> JSONResponse:
+async def _domain_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    # Starlette types handlers as taking Exception; it only routes DomainError here.
+    if not isinstance(exc, DomainError):
+        return await _unhandled_error_handler(request, exc)
     return _problem(
         status_code=exc.status_code,
         title=exc.title,

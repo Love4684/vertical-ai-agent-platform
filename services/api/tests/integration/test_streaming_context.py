@@ -8,11 +8,11 @@ from __future__ import annotations
 import json
 import types
 
+import litellm
 import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
 from vsa_api.main import app
-from vsa_api.modules.runtime import llm
 from vsa_api.platform.db.session import TenantScopedSession
 
 
@@ -41,14 +41,14 @@ class _Stream:
 
 @pytest.fixture
 def llm_calls(monkeypatch):
-    calls: list[dict] = []
+    calls: list[dict[str, object]] = []
     replies = iter([["First", " answer"], ["Second", " answer"]])
 
     async def fake_acompletion(**kwargs):
         calls.append(kwargs)
         return _Stream(next(replies, ["ok"]))
 
-    monkeypatch.setattr(llm.litellm, "acompletion", fake_acompletion)
+    monkeypatch.setattr(litellm, "acompletion", fake_acompletion)
     return calls
 
 
@@ -141,7 +141,7 @@ async def test_provider_failure_emits_error_and_persists_partial_turn(
     async def fake_acompletion(**_kwargs):
         return _Stream(["par", "tial", "never"], fail_after=2)
 
-    monkeypatch.setattr(llm.litellm, "acompletion", fake_acompletion)
+    monkeypatch.setattr(litellm, "acompletion", fake_acompletion)
     org_id = await make_org(slug="ctx-fail")
     h = auth_headers("ctx-fail")
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:

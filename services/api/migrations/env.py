@@ -15,6 +15,7 @@ import vsa_api.modules.agents.models
 import vsa_api.modules.iam.models
 import vsa_api.modules.sessions.models  # noqa: F401
 from alembic import context
+from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 from vsa_api.config import get_settings
 from vsa_api.platform.db.base import Base
@@ -41,7 +42,7 @@ def run_migrations_offline() -> None:
         context.run_migrations()
 
 
-def _run_migrations(connection) -> None:
+def _run_migrations(connection: Connection) -> None:
     context.configure(connection=connection, target_metadata=target_metadata)
     with context.begin_transaction():
         context.run_migrations()

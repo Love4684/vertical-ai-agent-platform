@@ -67,7 +67,8 @@ async def make_org():
                 text("INSERT INTO org (slug, name) VALUES (:slug, :name) RETURNING id"),
                 {"slug": slug, "name": name},
             )
-            return row.scalar_one()
+            org_id: uuid.UUID = row.scalar_one()
+            return org_id
 
     return _make
 

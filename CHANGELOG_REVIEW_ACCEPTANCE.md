@@ -271,5 +271,6 @@ The following planning documents are **frozen** (no edits). This changelog + FRE
 | 15.4 | Flag the conflict between the frozen launch vertical (Clinic/Dental) and the founder brief (startups/SMBs), and recommend a non-regulated SMB front-desk/support wedge | **Pending founder decision** | The strategy cannot target both. Regulated healthcare adds BAA and PHI scope before first revenue | FREEZE §15.4, ADR-003 |
 | 15.5 | Propose a revised sprint plan, Sprints 1.5 → 7 | **Pending approval** | The BACKLOG ordering predates the Sprint 1 learnings and the brief | FREEZE §15.5, BACKLOG.md (not edited) |
 | 15.6 | Propose ADR-049 to ADR-058 | **Pending approval** | Decisions surfaced by the verification | FREEZE §15.6 |
+| 15.7 | Record fix status: F1 fixed by migration 0003 + startup/daily provisioning; new defect F8 (deleted agent still streamed) fixed; mypy strict now runs clean; Playwright public suite added | **A** (fact record); dev/shared DB migration **pending** | Working-tree changes validated on the test DB only | FREEZE §15.7 |
 
 Sections 1–14 of the FREEZE were not edited. Per FREEZE §14, the V2 re-publication happens at Sprint 2 planning.

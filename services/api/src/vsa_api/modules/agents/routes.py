@@ -7,7 +7,7 @@ Authenticated, org-scoped (``TenantScopedSession`` + RLS). Mutations require an
 from __future__ import annotations
 
 import uuid
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Header, Response
 
@@ -74,7 +74,7 @@ async def create_agent(
 ) -> AgentOut:
     key = _require_key(idempotency_key)
 
-    async def produce() -> dict:
+    async def produce() -> dict[str, Any]:
         async with TenantScopedSession(str(org_id)) as db:
             agent = await service.create_agent(
                 db,
@@ -121,7 +121,7 @@ async def update_agent(
     key = _require_key(idempotency_key)
     target = to_uuid(agent_id)
 
-    async def produce() -> dict:
+    async def produce() -> dict[str, Any]:
         async with TenantScopedSession(str(org_id)) as db:
             agent = await service.get_agent(db, agent_id=target)
             await service.update_agent(
@@ -153,7 +153,7 @@ async def delete_agent(
     key = _require_key(idempotency_key)
     target = to_uuid(agent_id)
 
-    async def produce() -> dict:
+    async def produce() -> dict[str, Any]:
         async with TenantScopedSession(str(org_id)) as db:
             agent = await service.get_agent(db, agent_id=target)
             await service.delete_agent(db, agent=agent, actor_clerk_id=principal.user_id)
@@ -180,7 +180,7 @@ async def create_version(
     key = _require_key(idempotency_key)
     target = to_uuid(agent_id)
 
-    async def produce() -> dict:
+    async def produce() -> dict[str, Any]:
         async with TenantScopedSession(str(org_id)) as db:
             agent = await service.get_agent(db, agent_id=target)
             version = await service.create_version(

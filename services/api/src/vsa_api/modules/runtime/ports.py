@@ -7,7 +7,7 @@ extractable.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from typing import Literal, Protocol, TypedDict
 
 Role = Literal["system", "user", "assistant"]
@@ -29,4 +29,4 @@ class ChatStreamer(Protocol):
         timeout_s: float | None = None,
         max_tokens: int | None = None,
         temperature: float | None = None,
-    ) -> AsyncIterator[str]: ...
+    ) -> AsyncGenerator[str, None]: ...

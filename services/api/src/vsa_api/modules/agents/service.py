@@ -38,10 +38,11 @@ async def resolve_actor_id(db: AsyncSession, clerk_user_id: str | None) -> uuid.
     """Map a Clerk user id to our ``user.id`` (global table) for audit attribution."""
     if not clerk_user_id:
         return None
-    return await db.scalar(
+    actor_id: uuid.UUID | None = await db.scalar(
         text('SELECT id FROM "user" WHERE clerk_user_id = :clerk_user_id'),
         {"clerk_user_id": clerk_user_id},
     )
+    return actor_id
 
 
 async def create_agent(
@@ -111,12 +112,13 @@ async def get_agent(db: AsyncSession, *, agent_id: uuid.UUID) -> Agent:
 
 
 async def live_version(db: AsyncSession, *, agent_id: uuid.UUID) -> AgentVersion | None:
-    return await db.scalar(
+    version: AgentVersion | None = await db.scalar(
         select(AgentVersion)
         .where(AgentVersion.agent_id == agent_id, AgentVersion.is_published.is_(True))
         .order_by(AgentVersion.version.desc())
         .limit(1)
     )
+    return version
 
 
 async def update_agent(

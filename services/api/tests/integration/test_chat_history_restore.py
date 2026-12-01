@@ -12,10 +12,10 @@ from __future__ import annotations
 import json
 import types
 
+import litellm
 import pytest
 from httpx import ASGITransport, AsyncClient
 from vsa_api.main import app
-from vsa_api.modules.runtime import llm
 from vsa_api.modules.sessions import service
 from vsa_api.platform.db.session import TenantScopedSession
 from vsa_api.platform.ids import to_uuid
@@ -48,7 +48,7 @@ def fake_llm(monkeypatch):
     async def fake_acompletion(**kwargs):
         return _Stream(next(replies, ["ok"]))
 
-    monkeypatch.setattr(llm.litellm, "acompletion", fake_acompletion)
+    monkeypatch.setattr(litellm, "acompletion", fake_acompletion)
 
 
 async def _create_agent(client, headers, name, key):

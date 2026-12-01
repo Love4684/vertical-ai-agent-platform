@@ -457,3 +457,13 @@ Work that must be sequential:
 - **ADR-056:** background jobs run on `arq` and must carry tenant context.
 - **ADR-057:** revises ADR-006: LangGraph is deferred until a multi-step graph is needed.
 - **ADR-058:** sets the GTM wedge and revises ADR-003, per 15.4.
+
+### 15.7 Fix status (2026-12-01, working tree, not yet committed)
+
+| Item | Status | Evidence |
+|---|---|---|
+| F1 audit partition rollover | **Fixed in working tree.** Migration `0003_audit_partitions_ahead` adds `ensure_audit_log_partitions(months_ahead)`, which is idempotent and advisory-locked. It creates each month's partition with RLS forced and the tenant policy *before* attaching it, and it moves that month's stranded DEFAULT rows one tenant at a time, so RLS is never disabled. The API calls it at startup and daily (`platform/db/partitions.py`) for the current month + 3 ahead. This implements ADR-051 (proposed) | Applied to `vsa_test` only: upgrade → downgrade → upgrade with seeded DEFAULT rows; row count and id checksum identical at each step; boundary rows routed correctly. New `tests/integration/test_audit_partition_provisioning.py`. The dev and any shared DB are **not** migrated yet |
+| Migration policy (15.2) | 0003 is reversible: downgrade folds rows back into DEFAULT and verifies each table is empty before dropping it. 0002 stays forward-only | — |
+| F8 (new) deleted agent kept answering | **Fixed.** `POST /v1/sessions/{id}/messages/stream` now returns 404 for a soft-deleted agent, before persisting a turn or calling the LLM. `create_session` already refused deleted agents | Regression test in `test_streaming.py`; it fails without the fix (200) |
+| `make typecheck` (mypy) | **Fixed.** `explicit_package_bases` + `mypy_path` resolve the duplicate `conftest` module. 20 strict errors fixed in source, with no ignores and no casts. Tests get the standard relaxation for unannotated tests and fixtures, with bodies still checked | `mypy services`: no issues in 81 files |
+| Playwright smoke (D9 exit) | Public suite passes 5/5. The authenticated smoke is written but has **not run**: no dedicated E2E Clerk user is configured | `pnpm test:e2e` |

@@ -11,8 +11,8 @@ import asyncio
 import os
 import types
 
+import litellm
 from vsa_api.main import app
-from vsa_api.modules.runtime import llm
 from vsa_api.platform.auth import clerk
 
 _PUBLIC_KEY = None
@@ -24,8 +24,13 @@ def _load_public_key():
     return serialization.load_pem_public_key(os.environ["E2E_PUBLIC_KEY_PEM"].encode())
 
 
-clerk._jwk_client = lambda: types.SimpleNamespace(
-    get_signing_key_from_jwt=lambda _t: types.SimpleNamespace(key=_load_public_key())
+# Test harness patches (the subprocess has no pytest monkeypatch).
+setattr(  # noqa: B010
+    clerk,
+    "_jwk_client",
+    lambda: types.SimpleNamespace(
+        get_signing_key_from_jwt=lambda _t: types.SimpleNamespace(key=_load_public_key())
+    ),
 )
 
 _TOKENS = int(os.environ.get("E2E_SLOW_TOKENS", "40"))
@@ -51,6 +56,6 @@ async def _fake_acompletion(**_kwargs):
     return _SlowStream()
 
 
-llm.litellm.acompletion = _fake_acompletion
+setattr(litellm, "acompletion", _fake_acompletion)  # noqa: B010
 
 __all__ = ["app"]
