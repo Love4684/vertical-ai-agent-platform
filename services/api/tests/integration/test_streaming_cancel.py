@@ -10,6 +10,7 @@ import datetime as dt
 import types
 
 import jwt
+import litellm
 import pytest
 import pytest_asyncio
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -17,7 +18,6 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
 from vsa_api.main import app
 from vsa_api.modules.agents.models import Agent, AgentVersion
-from vsa_api.modules.runtime import llm
 from vsa_api.modules.sessions.models import Session
 from vsa_api.platform.auth import clerk
 from vsa_api.platform.db.session import TenantScopedSession
@@ -65,7 +65,7 @@ def _stubs(monkeypatch, rsa_key):
     async def fake_acompletion(**_kwargs):
         return _SlowStream(["Hello", " world", " again"])
 
-    monkeypatch.setattr(llm.litellm, "acompletion", fake_acompletion)
+    monkeypatch.setattr(litellm, "acompletion", fake_acompletion)
 
     # Simulate a client that disconnects after the first streamed token.
     calls = {"n": 0}

@@ -6,15 +6,16 @@ data are sanitized, not just top-level fields.
 
 from __future__ import annotations
 
-from typing import Any
-
 import sentry_sdk
+from sentry_sdk.types import Event, Hint
 
 from vsa_api.platform.pii import scrub
 
 
-def _before_send(event: dict[str, Any], _hint: dict[str, Any]) -> dict[str, Any]:
-    return scrub(event)
+def _before_send(event: Event, _hint: Hint) -> Event | None:
+    # scrub() is structure-preserving (dict in, dict out), so the result is still an Event.
+    scrubbed: Event = scrub(event)
+    return scrubbed
 
 
 def init_sentry(dsn: str, environment: str) -> None:

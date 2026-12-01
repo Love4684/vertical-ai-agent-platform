@@ -4,15 +4,21 @@ from vsa_api.modules.runtime import prompt
 from vsa_api.modules.runtime.prompt import compose_messages, escape_user_input
 
 
-def _compose(**overrides):
-    kwargs = {
+def _compose(**overrides: str):
+    kwargs: dict[str, str] = {
         "agent_name": "Ava",
         "organization_name": "Acme Clinic",
         "instructions": "Help patients book appointments.",
         "user_input": "Hello",
     }
     kwargs.update(overrides)
-    return compose_messages(**kwargs)
+    return compose_messages(
+        agent_name=kwargs["agent_name"],
+        organization_name=kwargs["organization_name"],
+        instructions=kwargs["instructions"],
+        user_input=kwargs["user_input"],
+        kb_context=kwargs.get("kb_context", ""),
+    )
 
 
 def test_messages_are_ordered_system_then_user():

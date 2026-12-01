@@ -47,10 +47,12 @@ def fake_redis(monkeypatch):
     from fakeredis import FakeAsyncRedis
     from vsa_api.modules.agents import routes as agents_routes
     from vsa_api.modules.sessions import routes as sessions_routes
+    from vsa_api.platform import ratelimit
 
     client = FakeAsyncRedis()
     monkeypatch.setattr(sessions_routes, "get_cache_redis", lambda: client)
     monkeypatch.setattr(agents_routes, "get_cache_redis", lambda: client)
+    monkeypatch.setattr(ratelimit, "get_cache_redis", lambda: client)
     return client
 
 
@@ -65,6 +67,57 @@ async def make_org():
                 text("INSERT INTO org (slug, name) VALUES (:slug, :name) RETURNING id"),
                 {"slug": slug, "name": name},
             )
-            return row.scalar_one()
+            org_id: uuid.UUID = row.scalar_one()
+            return org_id
+
+    return _make
+
+
+@pytest.fixture
+def rsa_key():
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+@pytest.fixture(autouse=True)
+def _stub_jwks(monkeypatch, rsa_key):
+    """Trust our self-signed test key instead of fetching Clerk's JWKS."""
+    import types
+
+    from vsa_api.platform.auth import clerk
+
+    public_key = rsa_key.public_key()
+    monkeypatch.setattr(
+        clerk,
+        "_jwk_client",
+        lambda: types.SimpleNamespace(
+            get_signing_key_from_jwt=lambda _t: types.SimpleNamespace(key=public_key)
+        ),
+    )
+
+
+@pytest.fixture
+def auth_headers(rsa_key):
+    """Build ``Authorization`` headers for a user acting in ``org_slug``."""
+    import datetime as dt
+
+    import jwt
+
+    def _make(org_slug: str, sub: str | None = None, **extra: str) -> dict[str, str]:
+        now = dt.datetime.now(tz=dt.UTC)
+        token = jwt.encode(
+            {
+                "sub": sub or f"user_{org_slug}",
+                "iat": now,
+                "exp": now + dt.timedelta(minutes=5),
+                "org_slug": org_slug,
+                "org_role": "org:admin",
+                **extra,
+            },
+            rsa_key,
+            algorithm="RS256",
+        )
+        return {"Authorization": f"Bearer {token}"}
 
     return _make

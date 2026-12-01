@@ -12,7 +12,7 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from vsa_api.modules.agents.models import AgentVersion
+from vsa_api.modules.agents.models import Agent, AgentVersion
 from vsa_api.modules.sessions.models import Session, Turn
 from vsa_api.platform.errors import ConflictError, NotFoundError
 
@@ -20,7 +20,12 @@ from vsa_api.platform.errors import ConflictError, NotFoundError
 async def create_session(db: AsyncSession, *, org_id: uuid.UUID, agent_id: uuid.UUID) -> Session:
     version_id = await db.scalar(
         select(AgentVersion.id)
-        .where(AgentVersion.agent_id == agent_id, AgentVersion.is_published.is_(True))
+        .join(Agent, Agent.id == AgentVersion.agent_id)
+        .where(
+            AgentVersion.agent_id == agent_id,
+            AgentVersion.is_published.is_(True),
+            Agent.deleted_at.is_(None),
+        )
         .order_by(AgentVersion.version.desc())
         .limit(1)
     )
@@ -40,14 +45,24 @@ async def get_session(db: AsyncSession, *, session_id: uuid.UUID) -> Session:
     return row
 
 
-async def list_sessions(db: AsyncSession) -> list[Session]:
-    result = await db.execute(select(Session).order_by(Session.created_at.desc()))
-    return list(result.scalars())
+async def list_sessions(db: AsyncSession, *, agent_id: uuid.UUID | None = None) -> list[Session]:
+    query = select(Session).order_by(Session.created_at.desc())
+    if agent_id is not None:
+        query = query.where(Session.agent_id == agent_id)
+    return list((await db.execute(query)).scalars())
 
 
 async def list_turns(db: AsyncSession, *, session_id: uuid.UUID) -> list[Turn]:
     result = await db.execute(select(Turn).where(Turn.session_id == session_id).order_by(Turn.idx))
     return list(result.scalars())
+
+
+async def recent_turns(db: AsyncSession, *, session_id: uuid.UUID, limit: int) -> list[Turn]:
+    """The last ``limit`` turns, oldest first (rolling prompt history)."""
+    result = await db.execute(
+        select(Turn).where(Turn.session_id == session_id).order_by(Turn.idx.desc()).limit(limit)
+    )
+    return list(reversed(list(result.scalars())))
 
 
 async def next_turn_index(db: AsyncSession, *, session_id: uuid.UUID) -> int:
@@ -68,6 +83,7 @@ async def append_turn(
     tokens_out: int | None = None,
     model: str | None = None,
     end_reason: str | None = None,
+    latency_ms: int | None = None,
 ) -> Turn:
     turn = Turn(
         org_id=org_id,
@@ -78,6 +94,7 @@ async def append_turn(
         tokens_out=tokens_out,
         model=model,
         end_reason=end_reason,
+        latency_ms=latency_ms,
     )
     db.add(turn)
     await db.flush()

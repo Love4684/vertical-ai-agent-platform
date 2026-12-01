@@ -12,6 +12,8 @@ from enum import Enum
 
 from ulid import ULID
 
+from vsa_api.platform.errors import NotFoundError
+
 _SEP = "_"
 
 
@@ -57,8 +59,15 @@ def new_id(id_type: IdType) -> str:
 
 
 def to_uuid(prefixed: str) -> uuid.UUID:
-    """Convert an API ULID string to the on-disk UUID."""
-    _, ulid = parse_id(prefixed)
+    """Convert an API ULID string to the on-disk UUID.
+
+    A malformed id can never name a real resource, so it surfaces as a 404
+    (not an unhandled 500).
+    """
+    try:
+        _, ulid = parse_id(prefixed)
+    except ValueError as exc:
+        raise NotFoundError("Resource not found.") from exc
     return ulid.to_uuid()
 
 

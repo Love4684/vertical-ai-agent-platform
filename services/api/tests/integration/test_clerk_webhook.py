@@ -12,6 +12,7 @@ import hashlib
 import hmac
 import json
 import os
+import time
 
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
@@ -25,7 +26,8 @@ _SECRET = os.environ.get(
 )
 
 
-def _headers(body: bytes, svix_id: str = "msg_1", ts: str = "1700000000") -> dict[str, str]:
+def _headers(body: bytes, svix_id: str = "msg_1", ts: str | None = None) -> dict[str, str]:
+    ts = ts or str(int(time.time()))
     key = _SECRET.split("_", 1)[1]
     signed = f"{svix_id}.{ts}.".encode() + body
     digest = hmac.new(base64.b64decode(key), signed, hashlib.sha256).digest()
@@ -36,7 +38,7 @@ def _headers(body: bytes, svix_id: str = "msg_1", ts: str = "1700000000") -> dic
     }
 
 
-def _event(event_type: str, data: dict) -> bytes:
+def _event(event_type: str, data: dict[str, object]) -> bytes:
     return json.dumps({"type": event_type, "data": data}).encode()
 
 
@@ -44,7 +46,7 @@ async def _post(client: AsyncClient, body: bytes, headers: dict[str, str]):
     return await client.post("/v1/webhooks/clerk", content=body, headers=headers)
 
 
-async def _scalar(sql: str, params: dict | None = None):
+async def _scalar(sql: str, params: dict[str, object] | None = None):
     async with get_sessionmaker()() as session:
         return await session.scalar(text(sql), params or {})
 

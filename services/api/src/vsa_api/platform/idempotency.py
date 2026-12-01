@@ -22,8 +22,8 @@ _LOCK_TTL_SECONDS = 60
 _PROCESSING = "__processing__"
 
 
-def _redis_key(org_id: str, idempotency_key: str) -> str:
-    return f"t:{org_id}:idem:{idempotency_key}"
+def _redis_key(org_id: str, scope: str, idempotency_key: str) -> str:
+    return f"t:{org_id}:idem:{scope}:{idempotency_key}"
 
 
 def _decode(value: Any) -> str:
@@ -36,9 +36,14 @@ async def run_idempotent(
     org_id: str,
     idempotency_key: str,
     produce: Callable[[], Awaitable[dict[str, Any]]],
+    scope: str = "",
 ) -> tuple[dict[str, Any], bool]:
-    """Run ``produce`` once per (org, key); return ``(response, replayed)``."""
-    key = _redis_key(org_id, idempotency_key)
+    """Run ``produce`` once per (org, scope, key); return ``(response, replayed)``.
+
+    ``scope`` names the operation so the same key on a different endpoint cannot
+    replay another endpoint's stored response.
+    """
+    key = _redis_key(org_id, scope, idempotency_key)
 
     # Reserve atomically: only the first caller runs the mutation.
     acquired = await redis.set(key, _PROCESSING, nx=True, ex=_LOCK_TTL_SECONDS)
@@ -48,6 +53,11 @@ async def run_idempotent(
             raise ConflictError("A request with this Idempotency-Key is in progress.")
         return json.loads(stored), True
 
-    result = await produce()
+    try:
+        result = await produce()
+    except BaseException:
+        # A failed mutation must be retryable with the same key, not 409 for 60s.
+        await redis.delete(key)
+        raise
     await redis.set(key, json.dumps(result), ex=_TTL_SECONDS)
     return result, False

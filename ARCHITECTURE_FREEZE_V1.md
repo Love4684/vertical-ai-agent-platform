@@ -345,3 +345,125 @@ The following are **explicitly out of scope** until V1.0 is achieved (5 paying c
 - Any change to this document requires a new dated changelog entry appended to [CHANGELOG_REVIEW_ACCEPTANCE.md](CHANGELOG_REVIEW_ACCEPTANCE.md) with rationale.
 - Freeze is lifted at the start of Sprint 2 planning, when this document is re-published as `ARCHITECTURE_FREEZE_V2.md` incorporating Sprint 1 learnings.
 - Between now and Sprint 2 planning: **no new planning documents**. Ideas go into [BACKLOG.md](BACKLOG.md).
+
+
+---
+
+## 15. As-Built Verification & Revised Sprint Plan (addendum, 2026-11-28)
+
+**Status of this section:** §15.1–15.3 are **verified facts**, from source inspection and executed tests on branch `sprint1/implementation` with its uncommitted working tree. §15.4–15.6 are **PROPOSED and not in force until approved**. Sections 1–14 above are unchanged. Where §15.2 records a deviation, the frozen text still states the intended contract. This addendum is logged in [CHANGELOG_REVIEW_ACCEPTANCE.md](CHANGELOG_REVIEW_ACCEPTANCE.md) §15.
+
+### 15.1 Sprint 1 deliverable status (verified)
+
+| Deliverable | Status | Evidence |
+|---|---|---|
+| D1 Repo scaffold | **Done, hooks incomplete** | gitleaks, ruff and ruff-format are in `.pre-commit-config.yaml`. The mypy, prettier and eslint hooks are absent, and `mypy` is not installed, so `make typecheck` cannot run |
+| D2 Compose stack | **Done** | `docker-compose.yml` runs pgvector 0.8.0-pg16, redis 7.4 and mailpit. `scripts/verify_neon.py` exists but has never been run against Neon |
+| D3 FastAPI platform | **Done** | `/healthz`, `/readyz`, structlog, Sentry init, request-id, `TenantScopedSession`; import contracts 3/3 kept |
+| D4 Console skeleton | **Done** | Next.js 15.5, Clerk 6.39, Tailwind 3.4, 2 shadcn components. HSTS, nosniff and X-Frame-Options headers are set; there is no CSP |
+| D5 Auth | **Done** | Clerk JWKS RS256 with 5 s clock-skew leeway, Svix-verified webhook, `/v1/me` lazy-upsert backstop |
+| D6 Migrations 0001 (+0002) | **Done with defects** | A catalog query shows RLS and FORCE RLS on all 7 tenant tables and on every audit partition. See 15.3 for the rollover defect |
+| D7 LLM + prompt | **Done** | LiteLLM 1.99 SDK, `gpt-4o-mini`, 20 s timeout, 800-token ceiling, Jinja2 StrictUndefined, `<user_input>` delimiter defense |
+| D8 Streaming + cancel + leakage | **Done with gaps** | SSE streaming, `client_cancel` persistence and the per-agent cap work, and the leakage tests pass. The usage event (ADR-046 d) is not emitted and token counts are not truthful |
+| D9 Console flows | **Done** | Agents list/create, Test Chat with refresh-restore, Conversations, Members. Verified in a live browser on 2026-11-28 |
+| D10 CI/CD + previews | **Not started** | There is no `.github/workflows/` |
+| D11 Deploy to Fly | **Not started** | There is no `infra/fly/` and no deployed URL. Dockerfiles exist but are not built by any CI |
+| D12 Ops safety net | **Not started** | There are no alerts, no uptime check, no PITR drill and no `docs/RUNBOOK.md` |
+| D13 Docs + demo | **Not started** | The 8 short reference docs listed in §13 (items 5–12) do not exist |
+| Playwright smoke | **Not started** | Blocked on approval to install dependencies and on a Clerk test user |
+
+Executed on 2026-11-28:
+- Backend `pytest`: 98 passed, 0 failed, 0 skipped, against real Postgres and Redis.
+- Ruff check and format: clean (78 files).
+- lint-imports: 3/3 contracts kept.
+- Console `tsc` and `next lint`: clean.
+
+**Sprint 1 verdict: NOT CLOSED.** The product slice (D1–D9) works end-to-end locally. The delivery slice (D10–D13) and the Playwright smoke test are outstanding. The defects in 15.3 must be fixed before any deploy.
+
+### 15.2 As-built deviations from §5–§11 (verified)
+
+| Frozen statement | As built | Disposition (proposed) |
+|---|---|---|
+| §5: the spec JSONB holds name, model, system_prompt, max_response_tokens and guardrails | `system_prompt` is a column, `spec` holds only `temperature`, and the model is global config | Keep the column. Move the model and limits into `spec` in Sprint 2, with a `spec_schema_version` bump |
+| §5: Draft + Published lifecycle | Every version is created already published. There is no draft version and no publish step | Add draft versions and an explicit publish step in Sprint 2 |
+| §7: Redis session state key | Session state lives only in Postgres `turn` rows; there is no Redis session state | Accept as built (simpler); amend §7 at V2 |
+| §7: a concurrent turn on the same session returns 409 | Not enforced. A second stream races on `uq_turn_session_idx` | Fix in the Sprint 1 closeout |
+| §8: `session`, `turn` and `usage_record` are partitioned | Only `audit_log` is partitioned (the FK constraint is documented in 0001), and there is no `usage_record` table | Accept for session and turn; create `usage_record` in Sprint 6 |
+| §8: `org.entitlements` | Present but unused | Use it in Sprint 6 |
+| §10: owner/member RBAC | The membership role is stored, but **no route checks it**, so any member can create or delete agents | Enforce in the Sprint 1 closeout |
+| §11: all migrations are reversible, and CI runs up→down→up | `0002` is deliberately forward-only, because a downgrade would reopen the leak. There is no CI | Decide the policy (ADR-050) |
+| §11: Idempotency-Key on every mutation | Done for agents, versions and sessions. The webhook is exempt because Svix verifies it | Accept |
+| ADR-044: Clerk is authoritative and the copy is refreshed by webhook | Org rows are keyed by the Clerk **slug**. `organization.deleted`, `organizationMembership.deleted` and `user.deleted` are ignored | Fix in the Sprint 1 closeout (ADR-049) |
+
+### 15.3 Defects found by this verification
+
+| # | Severity | Defect | Evidence |
+|---|---|---|---|
+| F1 | **P0, due before 2026-12-01** | `audit_log` has monthly partitions only through 2026-11. From 1 Dec every row lands in `audit_log_default`. Once that partition holds December rows, creating `audit_log_2026_12` fails. Any new partition would also lack the 0002 RLS policy unless the code that creates it adds the policy | Executed in a rolled-back transaction on `vsa_test`. A row dated 2026-12-02 was routed to `audit_log_default`. `CREATE TABLE audit_log_2026_12 PARTITION OF …` then failed with `ERROR: updated partition constraint for default partition would be violated` |
+| F2 | **P1 security** | `require_org_id` in `platform/auth/deps.py` resolves the tenant by matching the token's org **slug** to `org.slug`; there is no `clerk_org_id` column. Renaming a Clerk org orphans its data. If another Clerk org later claims the freed slug, it resolves to the first org's tenant | Static inspection of the org table in `0001_initial.py` and of `deps.py`; not exploited live |
+| F3 | P1 | Clerk delete events are not handled. Removed members and deleted orgs keep their DB rows, and there is no org-deletion or data-retention path | Static inspection of `apply_clerk_event` in `iam/service.py` |
+| F4 | P1 | No route checks the member's role (see 15.2) | Static inspection |
+| F5 | P2 | `turn.tokens_out` stores the number of streamed chunks, not tokens. `tokens_in` is never written and no cost is recorded. This blocks metering | Static inspection of `sessions/routes.py` |
+| F6 | P2 | Concurrent sends on one session can collide on `uq_turn_session_idx` and return 500 instead of 409 | Static inspection |
+| F7 | P3 | `GET /v1/sessions` and `/turns` are unpaginated | Static inspection |
+
+### 15.4 Strategy conflict requiring a decision (PROPOSED)
+
+§1–§2 freeze the launch on a **Clinic/Dental Receptionist with Google Calendar booking**. The founder brief of 2026-11-28 targets **startups and SMBs in general**, with support, sales and knowledge agents. Sprints 2–6 cannot target both.
+
+Recommendation:
+- Keep "one runtime, N templates" (ADR-004).
+- Launch **one** solution-first agent: an *AI front-desk / customer-support agent for appointment-based SMB service businesses*. It answers from the business's own knowledge, captures leads, and books appointments or hands off to a person.
+- Start with **non-regulated** services: salons, clinics that hold no PHI, coaching, home services, agencies.
+- Treat dental and medical as a design-partner track only, starting after a BAA-capable LLM path and PHI handling exist.
+- Keep the self-serve agent builder as an internal and power-user surface until templates convert.
+
+**This requires founder approval.** It would revise ADR-003 (see ADR-058).
+
+### 15.5 Revised sprint plan (PROPOSED; once approved, it supersedes BACKLOG.md ordering for Sprints 1.5–7)
+
+This plan assumes a two-person team (FOUNDER_NOTES). Sprints are 2 weeks unless noted, and estimates are in engineer-weeks (ew).
+
+| Sprint | Objective | Key scope | Depends on | Est. |
+|---|---|---|---|---|
+| **1.5 Closeout** (1–1.5 wk) | Make Sprint 1 deployable and safe | F1 partition rollover: migration 0003, a maintenance job, and RLS on new partitions. F2: `clerk_org_id` identity plus backfill. F3: delete events. F4: owner/member checks. F6: a per-session lock that returns 409. F5: provider-reported usage via `stream_options.include_usage`. CI: ruff, pytest with services, lint-imports, tsc, next build, gitleaks. Playwright smoke. Staging deploy with Sentry and uptime | — | 3–4 ew |
+| **2 Agent Builder & premium shell** | A customer can configure, version and test an agent with confidence | Design tokens and app shell. Dashboard with counts and recent conversations. Agent edit, draft → publish, version history and rollback. Model choice from a server-side allowlist (`spec.model`). Playground with a per-agent session list and markdown rendering. Conversations pagination and filters. Responsive layout. First vertical template | 1.5 | 4 ew |
+| **3 Knowledge (RAG v1)** | The agent answers from the customer's content, with citations | `corpus`, `document` and `chunk` tables with RLS. Upload of PDF, DOCX, TXT and URLs to object storage. An `arq` worker that carries `org_id` in the job payload and uses `TenantScopedSession`. Chunking and embedding with `text-embedding-3-small`. pgvector retrieval scoped by org. `<kb_context>` injection (the template is ready). Citations in `turn.meta`. A small eval set | 1.5 (worker infra), 2 (UI shell) | 4–5 ew |
+| **4 Deploy channel** | The agent is live on the customer's website | Embeddable widget route and loader. Signed embed token (ADR-048). Public endpoints with per-IP and per-agent limits. Lead capture and human handoff by email (Resend). Widget theming | 3 | 3–4 ew |
+| **5 Actions (tools v1)** | The agent completes a task, not only answers | Tool registry plus `tool_call` and `tool_result` turns. Native function calling through LiteLLM; no LangGraph unless a multi-step graph proves necessary. First integrations: calendar booking (Cal.com or Google) and a generic outbound webhook. Encrypted connection secrets. A per-tool audit trail | 4 | 4 ew |
+| **6 Metering, limits, billing** | We can charge customers and protect margin | `usage_record` table, partitioned and with RLS. Cost computed from provider usage × a price table. Per-org quotas enforced before the LLM call. Stripe subscriptions, with webhooks updating `org.entitlements`. Usage and billing pages. Basic analytics | 1.5 (usage), 4 | 4 ew |
+| **7 Production readiness & launch** | First paying customers, onboarded safely | Prod deploy. Backups and a PITR restore drill. Sentry alerting and LLM tracing. Load test of streaming. Security review. Org deletion and data retention. ToS, Privacy Policy and DPA. Onboarding flow. Runbook | all | 3–4 ew |
+
+Work that can run in parallel:
+- Sprint 1.5: CI, the F1/F2 fixes and Playwright.
+- Sprint 2: the UI shell and the version APIs.
+- Sprint 3: worker/ingestion and the retrieval UI.
+- Sprint 6: Stripe and quota enforcement.
+
+Work that must be sequential:
+- F1 and F2 are fixed before any deploy.
+- RAG ships before the widget launches.
+- Usage capture (Sprint 1.5) comes before billing (Sprint 6).
+
+### 15.6 ADRs to add or revise (PROPOSED; recorded here only)
+
+- **ADR-049:** org identity is the Clerk org id, not the slug.
+- **ADR-050:** migration policy is expand/contract. Security fixes may be forward-only, and CI runs `up` both on a fresh DB and as an upgrade from the previous release.
+- **ADR-051:** partition maintenance pre-creates N months ahead, and the same code applies RLS.
+- **ADR-052:** the source of truth for usage is provider-reported usage per turn.
+- **ADR-053:** a model catalog/allowlist lets customers pick a model ID while provider keys never leave the server.
+- **ADR-054:** tools execute through native function calling, server-side, with an audit trail.
+- **ADR-055:** RAG v1 runs on pgvector with org-scoped retrieval.
+- **ADR-056:** background jobs run on `arq` and must carry tenant context.
+- **ADR-057:** revises ADR-006: LangGraph is deferred until a multi-step graph is needed.
+- **ADR-058:** sets the GTM wedge and revises ADR-003, per 15.4.
+
+### 15.7 Fix status (2026-12-01, working tree, not yet committed)
+
+| Item | Status | Evidence |
+|---|---|---|
+| F1 audit partition rollover | **Fixed in working tree.** Migration `0003_audit_partitions_ahead` adds `ensure_audit_log_partitions(months_ahead)`, which is idempotent and advisory-locked. It creates each month's partition with RLS forced and the tenant policy *before* attaching it, and it moves that month's stranded DEFAULT rows one tenant at a time, so RLS is never disabled. The API calls it at startup and daily (`platform/db/partitions.py`) for the current month + 3 ahead. This implements ADR-051 (proposed) | Applied to `vsa_test` only: upgrade → downgrade → upgrade with seeded DEFAULT rows; row count and id checksum identical at each step; boundary rows routed correctly. New `tests/integration/test_audit_partition_provisioning.py`. The dev and any shared DB are **not** migrated yet |
+| Migration policy (15.2) | 0003 is reversible: downgrade folds rows back into DEFAULT and verifies each table is empty before dropping it. 0002 stays forward-only | — |
+| F8 (new) deleted agent kept answering | **Fixed.** `POST /v1/sessions/{id}/messages/stream` now returns 404 for a soft-deleted agent, before persisting a turn or calling the LLM. `create_session` already refused deleted agents | Regression test in `test_streaming.py`; it fails without the fix (200) |
+| `make typecheck` (mypy) | **Fixed.** `explicit_package_bases` + `mypy_path` resolve the duplicate `conftest` module. 20 strict errors fixed in source, with no ignores and no casts. Tests get the standard relaxation for unannotated tests and fixtures, with bodies still checked | `mypy services`: no issues in 81 files |
+| Playwright smoke (D9 exit) | Public suite passes 5/5. The authenticated smoke is written but has **not run**: no dedicated E2E Clerk user is configured | `pnpm test:e2e` |

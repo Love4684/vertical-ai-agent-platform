@@ -1,10 +1,11 @@
 import types
 
+import litellm
 import pytest
-from vsa_api.modules.runtime import llm
 from vsa_api.modules.runtime.llm import LLMError, stream_chat
+from vsa_api.modules.runtime.ports import ChatMessage
 
-_MESSAGES = [{"role": "user", "content": "hi"}]
+_MESSAGES: list[ChatMessage] = [{"role": "user", "content": "hi"}]
 
 
 def _chunk(content):
@@ -33,7 +34,7 @@ def _stub_acompletion(monkeypatch, *, contents=None, calls=None, error=None):
             raise error
         return _FakeStream(contents or [])
 
-    monkeypatch.setattr(llm.litellm, "acompletion", fake_acompletion)
+    monkeypatch.setattr(litellm, "acompletion", fake_acompletion)
 
 
 async def test_stream_concatenates_deltas(monkeypatch):
@@ -43,7 +44,7 @@ async def test_stream_concatenates_deltas(monkeypatch):
 
 
 async def test_uses_configured_model_and_streams(monkeypatch):
-    calls: dict = {}
+    calls: dict[str, object] = {}
     _stub_acompletion(monkeypatch, contents=["x"], calls=calls)
     _ = [d async for d in stream_chat(_MESSAGES)]
     assert calls["model"] == "gpt-4o-mini"
@@ -52,14 +53,14 @@ async def test_uses_configured_model_and_streams(monkeypatch):
 
 
 async def test_response_token_limit_is_capped(monkeypatch):
-    calls: dict = {}
+    calls: dict[str, object] = {}
     _stub_acompletion(monkeypatch, contents=["x"], calls=calls)
     _ = [d async for d in stream_chat(_MESSAGES, max_tokens=5000)]
     assert calls["max_tokens"] == 800
 
 
 async def test_timeout_is_passed_through(monkeypatch):
-    calls: dict = {}
+    calls: dict[str, object] = {}
     _stub_acompletion(monkeypatch, contents=["x"], calls=calls)
     _ = [d async for d in stream_chat(_MESSAGES, timeout_s=12.5)]
     assert calls["timeout"] == 12.5

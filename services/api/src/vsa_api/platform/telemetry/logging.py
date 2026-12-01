@@ -12,12 +12,13 @@ import sys
 from typing import Any
 
 import structlog
+from structlog.typing import EventDict
 
-from vsa_api.platform.pii import scrub
+from vsa_api.platform.pii import scrub_mapping
 
 
-def _scrub_processor(_logger: Any, _method_name: str, event_dict: dict[str, Any]) -> dict[str, Any]:
-    return scrub(event_dict)
+def _scrub_processor(_logger: Any, _method_name: str, event_dict: EventDict) -> EventDict:
+    return scrub_mapping(event_dict)
 
 
 def configure_logging(level: str = "INFO") -> None:
